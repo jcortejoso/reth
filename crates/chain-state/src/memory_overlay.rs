@@ -14,6 +14,11 @@ use reth_trie::{
 use revm_database::BundleState;
 use std::{borrow::Cow, sync::OnceLock};
 
+// DIAG PROBE (temporary): Celo FeeCurrencyDirectory (mainnet). Used only to log when this
+// account/storage is served from an in-memory block, to locate overlay poisoning.
+const CELO_FEE_CURRENCY_DIRECTORY: Address =
+    alloy_primitives::address!("15F344b9E6c3Cb6F0376A36A64928b13F62C6276");
+
 /// A state provider that stores references to in-memory blocks along with their state as well as a
 /// reference of the historical state provider for fallback lookups.
 #[expect(missing_debug_implementations)]
@@ -113,6 +118,14 @@ impl<N: NodePrimitives> AccountReader for MemoryOverlayStateProviderRef<'_, N> {
     fn basic_account(&self, address: &Address) -> ProviderResult<Option<Account>> {
         for block in self.in_memory.iter() {
             if let Some(account) = block.execution_output.account(address) {
+                if *address == CELO_FEE_CURRENCY_DIRECTORY {
+                    tracing::warn!(
+                        target: "celo_dir_probe",
+                        in_memory_block = block.recovered_block().number(),
+                        ?account,
+                        "basic_account: FeeCurrencyDirectory served from in-memory overlay"
+                    );
+                }
                 return Ok(account);
             }
         }
@@ -222,6 +235,15 @@ impl<N: NodePrimitives> StateProvider for MemoryOverlayStateProviderRef<'_, N> {
     ) -> ProviderResult<Option<StorageValue>> {
         for block in self.in_memory.iter() {
             if let Some(value) = block.execution_output.storage(&address, storage_key.into()) {
+                if address == CELO_FEE_CURRENCY_DIRECTORY {
+                    tracing::warn!(
+                        target: "celo_dir_probe",
+                        in_memory_block = block.recovered_block().number(),
+                        ?storage_key,
+                        ?value,
+                        "storage: FeeCurrencyDirectory slot served from in-memory overlay"
+                    );
+                }
                 return Ok(Some(value));
             }
         }
